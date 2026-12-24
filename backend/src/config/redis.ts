@@ -1,25 +1,16 @@
 import "dotenv/config";
-import IORedis from "ioredis";
+import IORedis, { RedisOptions } from "ioredis";
 
-const redisUrl = process.env.REDIS_URL;
+export const queueName = "email-scheduler";
 
-export const redisConnection = redisUrl
-  ? new IORedis(redisUrl, {
-      maxRetriesPerRequest: null,
-    })
-  : new IORedis({
-      host: process.env.REDIS_HOST || "localhost",
-      port: Number(process.env.REDIS_PORT) || 6379,
-      maxRetriesPerRequest: null,
-    });
+export function connectRedis(options: RedisOptions) {
+  if (process.env.REDIS_URL) {
+    return new IORedis(process.env.REDIS_URL, options);
+  }
 
-redisConnection.on("ready", () => {
-  console.log("Redis connection ready");
-});
-
-redisConnection.on("error", (error) => {
-  console.error(
-    "Redis connection error:",
-    error.message
-  );
-});
+  return new IORedis({
+    host: process.env.REDIS_HOST || "localhost",
+    port: Number(process.env.REDIS_PORT) || 6379,
+    ...options,
+  });
+}

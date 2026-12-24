@@ -1,384 +1,149 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import EmailCard from "../components/EmailCard";
-import {
-  getAllEmails,
-  cancelEmail,
-} from "../api/emails";
+import { cancelEmail, getAllEmails, type Email } from "../api/emails";
+import { errorMessage } from "../api/client";
 
-interface Email {
-  id: number;
-  recipient: string;
-  subject: string;
-  body: string;
-  scheduledAt: string;
-  status: string;
-  sentAt: string | null;
-}
+const sections = [
+  { status: "SCHEDULED", title: "Scheduled", color: "text-amber-700" },
+  { status: "PROCESSING", title: "Processing", color: "text-blue-700" },
+  { status: "SENT", title: "Sent", color: "text-green-700" },
+  { status: "FAILED", title: "Failed", color: "text-red-700" },
+  { status: "CANCELLED", title: "Cancelled", color: "text-gray-600" },
+] as const;
 
 function Dashboard() {
-  const [scheduled, setScheduled] = useState<Email[]>([]);
-  const [processing, setProcessing] = useState<Email[]>([]);
-  const [sent, setSent] = useState<Email[]>([]);
-  const [failed, setFailed] = useState<Email[]>([]);
-
+  const { state } = useLocation();
+  const [emails, setEmails] = useState<Email[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [cancellingId, setCancellingId] =
-    useState<number | null>(null);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  async function loadEmails() {
-    try {
-      setLoading(true);
-      setError("");
-
-      const response = await getAllEmails();
-
-      const emails: Email[] = response.data || [];
-
-      setScheduled(
-        emails.filter(
-          (email) => email.status === "SCHEDULED"
-        )
-      );
-
-      setProcessing(
-        emails.filter(
-          (email) => email.status === "PROCESSING"
-        )
-      );
-
-      setSent(
-        emails.filter(
-          (email) => email.status === "SENT"
-        )
-      );
-
-      setFailed(
-        emails.filter(
-          (email) => email.status === "FAILED"
-        )
-      );
-    } catch (error: any) {
-      console.error("Failed to load emails:", error);
-
-      if (error.response?.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-
-        window.location.href = "/login";
-        return;
-      }
-
-      setError(
-        error.response?.data?.message ||
-          "Failed to load emails"
-      );
-    } finally {
-      setLoading(false);
-    }
+  function refresh() {
+    setLoading(true);
+    setError("");
+    setRefreshKey((current) => current + 1);
   }
 
-  async function handleCancel(emailId: number) {
-    const confirmed = window.confirm(
-      "Are you sure you want to cancel this email?"
-    );
+  useEffect(() => {
+    let active = true;
+    let timer: number;
 
-    if (!confirmed) {
-      return;
+    async function loadEmails() {
+      try {
+        const data = await getAllEmails();
+        if (!active) return;
+
+        setEmails(data);
+        const pending = data.some(
+          (email) => email.status === "SCHEDULED" || email.status === "PROCESSING"
+        );
+        if (pending) timer = window.setTimeout(loadEmails, 15000);
+      } catch (error) {
+        if (active) setError(errorMessage(error, "Failed to load emails."));
+      } finally {
+        if (active) setLoading(false);
+      }
     }
 
+    loadEmails();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [refreshKey]);
+
+  async function handleCancel(id: number) {
+    if (!window.confirm("Cancel this scheduled email?")) return;
+
+    setCancellingId(id);
     try {
-      setCancellingId(emailId);
-      setError("");
-
-      await cancelEmail(emailId);
-
-      await loadEmails();
-    } catch (error: any) {
-      console.error("Failed to cancel email:", error);
-
-      if (error.response?.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-
-        window.location.href = "/login";
-        return;
-      }
-
-      setError(
-        error.response?.data?.message ||
-          "Failed to cancel email"
-      );
+      await cancelEmail(id);
+      refresh();
+    } catch (error) {
+      setError(errorMessage(error, "Failed to cancel email."));
     } finally {
       setCancellingId(null);
     }
   }
 
-  useEffect(() => {
-    loadEmails();
-  }, []);
+  const groups = sections.map((section) => ({
+    ...section,
+    items: emails.filter((email) => email.status === section.status),
+  }));
 
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar />
-
       <main className="mx-auto max-w-7xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">
-              Dashboard
-            </h1>
-
+            <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
             <p className="mt-1 text-gray-500">
-              Manage your scheduled and sent emails.
+              Track your emails and cancel pending deliveries.
             </p>
           </div>
-
           <button
-            onClick={loadEmails}
+            onClick={refresh}
             disabled={loading}
-            className="w-fit rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
           >
             {loading ? "Refreshing..." : "Refresh"}
           </button>
         </div>
 
-        {/* Error */}
-        {error && (
-          <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            {error}
-          </div>
+        {state?.scheduledJob && refreshKey === 0 && (
+          <p
+            role="status"
+            className="mb-6 rounded-lg bg-green-50 p-4 text-sm text-green-800"
+          >
+            Email scheduled successfully. Job ID: {state.scheduledJob}
+          </p>
         )}
 
-        {/* Stats */}
-        <div className="mb-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Scheduled */}
-          <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Scheduled
-                </p>
+        {error && (
+          <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </p>
+        )}
 
-                <p className="mt-2 text-3xl font-bold text-gray-900">
-                  {scheduled.length}
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-yellow-50 px-3 py-2 text-xs font-semibold text-yellow-700">
-                Pending
-              </div>
+        <div className="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {groups.map(({ status, title, color, items }) => (
+            <div
+              key={status}
+              className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-gray-100"
+            >
+              <p className={`text-sm font-medium ${color}`}>{title}</p>
+              <p className="mt-2 text-3xl font-bold text-gray-900">{items.length}</p>
             </div>
-          </div>
-
-          {/* Processing */}
-          <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Processing
-                </p>
-
-                <p className="mt-2 text-3xl font-bold text-gray-900">
-                  {processing.length}
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
-                In Progress
-              </div>
-            </div>
-          </div>
-
-          {/* Sent */}
-          <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Sent
-                </p>
-
-                <p className="mt-2 text-3xl font-bold text-gray-900">
-                  {sent.length}
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-green-50 px-3 py-2 text-xs font-semibold text-green-700">
-                Delivered
-              </div>
-            </div>
-          </div>
-
-          {/* Failed */}
-          <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Failed
-                </p>
-
-                <p className="mt-2 text-3xl font-bold text-gray-900">
-                  {failed.length}
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                Failed
-              </div>
-            </div>
-          </div>
+          ))}
         </div>
 
-        {loading ? (
-          <div className="rounded-xl bg-white p-12 text-center shadow-sm">
-            <p className="text-sm text-gray-500">
-              Loading your emails...
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-10">
-            {/* Scheduled Emails */}
-            <section>
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  Scheduled Emails
-                </h2>
+        {!loading && !error && emails.length === 0 && (
+          <p className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center text-gray-600">
+            No emails yet. Choose Compose to schedule your first email.
+          </p>
+        )}
 
-                <p className="mt-1 text-sm text-gray-500">
-                  Emails waiting to be sent.
-                </p>
-              </div>
-
-              {scheduled.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
-                  <h3 className="font-semibold text-gray-700">
-                    No scheduled emails
-                  </h3>
-
-                  <p className="mt-1 text-sm text-gray-500">
-                    Schedule an email to see it here.
-                  </p>
-                </div>
-              ) : (
+        {groups.map(
+          ({ status, title, items }) =>
+            items.length > 0 && (
+              <section key={status} className="mb-8">
+                <h2 className="mb-4 text-xl font-bold text-gray-900">{title} Emails</h2>
                 <div className="grid gap-5 md:grid-cols-2">
-                  {scheduled.map((email) => (
+                  {items.map((email) => (
                     <EmailCard
                       key={email.id}
                       email={email}
                       onCancel={handleCancel}
-                      cancelling={
-                        cancellingId === email.id
-                      }
+                      cancelling={cancellingId === email.id}
                     />
                   ))}
                 </div>
-              )}
-            </section>
-
-            {/* Processing Emails */}
-            <section>
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  Processing Emails
-                </h2>
-
-                <p className="mt-1 text-sm text-gray-500">
-                  Emails currently being processed by the worker.
-                </p>
-              </div>
-
-              {processing.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
-                  <h3 className="font-semibold text-gray-700">
-                    No emails processing
-                  </h3>
-
-                  <p className="mt-1 text-sm text-gray-500">
-                    Emails being processed will appear here.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid gap-5 md:grid-cols-2">
-                  {processing.map((email) => (
-                    <EmailCard
-                      key={email.id}
-                      email={email}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Failed Emails */}
-            <section>
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  Failed Emails
-                </h2>
-
-                <p className="mt-1 text-sm text-gray-500">
-                  Emails that could not be delivered after retries.
-                </p>
-              </div>
-
-              {failed.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
-                  <h3 className="font-semibold text-gray-700">
-                    No failed emails
-                  </h3>
-
-                  <p className="mt-1 text-sm text-gray-500">
-                    Emails that fail after all retry attempts will appear here.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid gap-5 md:grid-cols-2">
-                  {failed.map((email) => (
-                    <EmailCard
-                      key={email.id}
-                      email={email}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Sent Emails */}
-            <section>
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  Sent Emails
-                </h2>
-
-                <p className="mt-1 text-sm text-gray-500">
-                  Successfully processed emails.
-                </p>
-              </div>
-
-              {sent.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
-                  <h3 className="font-semibold text-gray-700">
-                    No sent emails
-                  </h3>
-
-                  <p className="mt-1 text-sm text-gray-500">
-                    Sent emails will appear here.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid gap-5 md:grid-cols-2">
-                  {sent.map((email) => (
-                    <EmailCard
-                      key={email.id}
-                      email={email}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
+              </section>
+            )
         )}
       </main>
     </div>

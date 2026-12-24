@@ -3,9 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 function Navbar() {
   const navigate = useNavigate();
 
-  const user = JSON.parse(
-    localStorage.getItem("user") || "null"
-  );
+  const user = JSON.parse(localStorage.getItem("user") || "null");
 
   function handleLogout() {
     localStorage.removeItem("token");
@@ -16,15 +14,12 @@ function Navbar() {
 
   return (
     <nav className="border-b border-gray-200 bg-white">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-        <Link
-          to="/dashboard"
-          className="text-xl font-bold text-gray-900"
-        >
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-4">
+        <Link to="/dashboard" className="text-xl font-bold text-gray-900">
           Email Scheduler
         </Link>
 
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
           <Link
             to="/dashboard"
             className="text-sm font-medium text-gray-600 hover:text-indigo-600"
@@ -40,11 +35,9 @@ function Navbar() {
           </Link>
 
           <div className="hidden text-right sm:block">
-            <p className="text-xs text-gray-400">
-              Signed in as
-            </p>
+            <p className="text-xs text-gray-400">Signed in as</p>
 
-            <p className="text-sm font-medium text-gray-700">
+            <p className="max-w-48 truncate text-sm font-medium text-gray-700">
               {user?.email}
             </p>
           </div>

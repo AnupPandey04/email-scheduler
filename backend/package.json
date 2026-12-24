@@ -9,7 +9,8 @@
     "worker": "tsx src/workers/email.worker.ts",
     "worker:prod": "node dist/workers/email.worker.js",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "test": "npm run build && node --test tests/scheduler.test.cjs"
   },
   "keywords": [],
   "author": "",

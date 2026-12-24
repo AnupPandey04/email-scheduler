@@ -1,3 +1,4 @@
+import { errorMessage } from "../api/client";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -12,9 +13,7 @@ function Login() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setError("");
@@ -26,22 +25,13 @@ function Login() {
         password,
       });
 
-      localStorage.setItem(
-        "token",
-        result.data.token
-      );
+      localStorage.setItem("token", result.data.token);
 
-      localStorage.setItem(
-        "user",
-        JSON.stringify(result.data.user)
-      );
+      localStorage.setItem("user", JSON.stringify(result.data.user));
 
       navigate("/dashboard");
-    } catch (error: any) {
-      setError(
-        error.response?.data?.message ||
-          "Login failed"
-      );
+    } catch (error) {
+      setError(errorMessage(error, "Login failed"));
     } finally {
       setLoading(false);
     }
@@ -51,36 +41,26 @@ function Login() {
     <div className="min-h-screen bg-gray-100 flex items-center justify-center px-4">
       <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-xl">
         <div className="mb-8 text-center">
-          <h1 className="text-3xl font-bold text-gray-900">
-            Email Scheduler
-          </h1>
+          <h1 className="text-3xl font-bold text-gray-900">Email Scheduler</h1>
 
-          <p className="mt-2 text-gray-500">
-            Sign in to manage your emails
-          </p>
+          <p className="mt-2 text-gray-500">Sign in to manage your emails</p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
-            {error}
-          </div>
+          <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>
         )}
 
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-5"
-        >
+        <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">
+            <label htmlFor="email" className="mb-1 block text-sm font-medium text-gray-700">
               Email
             </label>
 
             <input
+              id="email"
               type="email"
               value={email}
-              onChange={(event) =>
-                setEmail(event.target.value)
-              }
+              onChange={(event) => setEmail(event.target.value)}
               required
               className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               placeholder="you@example.com"
@@ -88,16 +68,18 @@ function Login() {
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">
+            <label
+              htmlFor="password"
+              className="mb-1 block text-sm font-medium text-gray-700"
+            >
               Password
             </label>
 
             <input
+              id="password"
               type="password"
               value={password}
-              onChange={(event) =>
-                setPassword(event.target.value)
-              }
+              onChange={(event) => setPassword(event.target.value)}
               required
               className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               placeholder="••••••••"

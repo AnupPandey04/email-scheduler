@@ -1,86 +1,38 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
-
+import { jwtSecret } from "../config/auth.js";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
 
-const JWT_SECRET = process.env.JWT_SECRET;
-
-if (!JWT_SECRET) {
-    throw new Error("JWT_SECRET is not configured");
+export async function registerUser(email: string, password: string) {
+  const passwordHash = await bcrypt.hash(password, 12);
+  try {
+    const [result] = await db.insert(users).values({ email, passwordHash });
+    return { id: result.insertId, email };
+  } catch (error) {
+    // MySQL's unique constraint also covers simultaneous registrations.
+    if (
+      error instanceof Error &&
+      error.cause instanceof Error &&
+      "code" in error.cause &&
+      error.cause.code === "ER_DUP_ENTRY"
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
-const jwtSecret: string = JWT_SECRET;
+export async function loginUser(email: string, password: string) {
+  const [user] = await db.select().from(users).where(eq(users.email, email));
+  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    return null;
+  }
 
-export async function registerUser(
-    email: string,
-    password: string
-) {
-    const existingUser = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
+  const token = jwt.sign({ userId: user.id, email: user.email }, jwtSecret, {
+    expiresIn: "1d",
+  });
 
-    if (existingUser.length > 0) {
-        throw new Error("User already exists");
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    const result = await db.insert(users).values({
-        email,
-        passwordHash,
-    });
-
-    return {
-        id: Number(result[0].insertId),
-        email,
-    };
-}
-
-export async function loginUser(
-    email: string,
-    password: string
-) {
-    const result = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
-
-    const user = result[0];
-
-    if (!user) {
-        throw new Error("Invalid email or password");
-    }
-
-    const passwordValid = await bcrypt.compare(
-        password,
-        user.passwordHash
-    );
-
-    if (!passwordValid) {
-        throw new Error("Invalid email or password");
-    }
-
-    const token = jwt.sign(
-        {
-            userId: user.id,
-            email: user.email,
-        },
-        jwtSecret,
-        {
-            expiresIn: "1d",
-        }
-    );
-
-    return {
-        token,
-        user: {
-            id: user.id,
-            email: user.email,
-        },
-    };
+  return { token, user: { id: user.id, email: user.email } };
 }
