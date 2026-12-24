@@ -1,106 +1,149 @@
 # Email Scheduler
 
-Schedule a plain-text email, cancel it while it is waiting, and track its status on a React dashboard. Express handles requests, MySQL stores emails and their history, and a BullMQ worker sends due messages through Nodemailer.
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB) ![Node.js](https://img.shields.io/badge/Node.js-367635?style=flat-square&logo=nodedotjs&logoColor=white) ![MySQL](https://img.shields.io/badge/MySQL-316A95?style=flat-square&logo=mysql&logoColor=white) ![Redis](https://img.shields.io/badge/Redis-B02522?style=flat-square&logo=redis&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-1468C9?style=flat-square&logo=docker&logoColor=white)
 
-The example settings use [Ethereal](https://ethereal.email/). It captures test messages in a preview inbox. Recipients will not receive them in their personal inboxes.
+Write an email, pick a local send time and follow its progress from the dashboard. You can close the browser after scheduling. A background worker handles delivery and retries. You can cancel a message while it waits.
 
-## Run with Docker Compose
+**[Quick start](#quick-start) · [Local development](#local-development) · [Delivery flow](#delivery-flow) · [API](#api) · [Tests](#tests) · [Troubleshooting](#troubleshooting)**
 
-1. Install Docker with Docker Compose and start Docker.
-2. Copy `.env.example` to `.env` in the project root. On Windows PowerShell, run `Copy-Item .env.example .env`.
-3. Replace the sample passwords and JWT secret. Set `SMTP_USER` and `SMTP_PASSWORD` to your Ethereal credentials. For `SMTP_FROM`, use your Ethereal address, for example `Email Scheduler <your-address@ethereal.email>`.
-4. From the project root, run the following command.
+> [!NOTE]
+> The example configuration uses [Ethereal](https://ethereal.email/) to capture test messages. Open the preview link in the worker logs to read them. They won’t reach a recipient’s personal inbox.
+
+## Quick start
+
+Use Git and Docker with Docker Compose. Docker runs the frontend, API, worker, MySQL and Redis. You can skip installing Node.js on your machine.
+
+### 1. Clone the repository
 
 ```sh
-docker compose up --build
+git clone https://github.com/AnupPandey04/email-scheduler.git
+cd email-scheduler
 ```
 
-Open [the dashboard](http://localhost:5173) and create an account. The API applies the MySQL migrations before the worker starts. Nginx forwards browser requests under `/api` to the backend.
+### 2. Configure the environment
 
-To stop the services and keep the local data, run `docker compose down`.
+Copy [`.env.example`](.env.example) to `.env` in the project root. In PowerShell, run `Copy-Item .env.example .env`. On macOS or Linux, run `cp .env.example .env`.
 
-## Run the code locally
-
-Use Node.js 22.12+ or 24, npm, MySQL 8.4 and Redis 7. Run these commands from the project root. If the full Docker stack is running, stop it first to free the application ports.
-
-1. Set up the root `.env` as described above. Start only MySQL and Redis.
-
-   ```sh
-   docker compose up -d --wait mysql redis
-   ```
-
-2. Copy `backend/.env.example` to `backend/.env`. Match the database name, user and password in the root file. Set the JWT secret and SMTP details. Keep MySQL on port `3307` and Redis on `6379` for the local containers.
-
-3. Install the backend packages, create the tables and start the API.
-
-   ```sh
-   cd backend
-   npm ci
-   npm run db:migrate
-   npm run dev
-   ```
-
-4. In a second terminal, start the worker. Leave this terminal open while testing delivery.
-
-   ```sh
-   cd backend
-   npm run worker
-   ```
-
-5. In a third terminal, start the frontend.
-
-   ```sh
-   cd frontend
-   npm ci
-   npm run dev
-   ```
-
-The [frontend](http://localhost:5173) uses `http://localhost:5000/api` by default. The [API health check](http://localhost:5000/health) confirms that Express is running. The local worker needs no HTTP port.
-
-Keep both `.env` files private. The frontend only needs `VITE_API_URL` if the API is hosted elsewhere.
-
-## Try it
-
-1. Create an account with a password of at least eight characters, then sign in.
-2. Choose **Compose**, enter a recipient, subject and message, and pick a time two minutes ahead. The browser converts your local time to UTC.
-3. Schedule another message and cancel it from the dashboard. It should appear under **Cancelled**.
-4. Watch the first message move to **Sent**. Open the Ethereal preview link in the worker output. The dashboard refreshes every 15 seconds while messages are pending.
-
-## How delivery works
-
-| Status | Meaning |
+| Setting | What to enter |
 | --- | --- |
-| SCHEDULED | The email is waiting for its send time or a retry. The owner can cancel it. |
-| PROCESSING | A worker has claimed the email and started delivery. |
-| SENT | The SMTP server accepted the message. Inbox delivery is not guaranteed. |
-| FAILED | The final send attempt failed. |
-| CANCELLED | The owner cancelled before a worker claimed the email. |
+| `JWT_SECRET` | A long, random value for signing login tokens |
+| `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD` | Separate passwords for the app and the database administrator |
+| `SMTP_USER`, `SMTP_PASSWORD` | Credentials from an Ethereal test account |
+| `SMTP_FROM` | Your Ethereal address in the format `Email Scheduler <your-address@ethereal.email>` |
 
-- [Scheduling and cancellation](backend/src/services/email.service.ts) run in MySQL transactions. If Redis rejects a job, the new email and its log are rolled back.
-- [The worker](backend/src/workers/email.worker.ts) runs due jobs. [Delivery](backend/src/services/delivery.service.ts) starts only when the worker changes the row from `SCHEDULED` to `PROCESSING`. A cancelled job left in Redis is skipped.
-- [BullMQ](backend/src/queues/email.queue.ts) allows three attempts. After the first two failures it waits roughly 5 and 10 seconds. The owner can cancel during either wait.
-- The `email_logs` table records status changes and retries. If a worker stops abruptly during SMTP delivery, an email may remain in `PROCESSING`. Check the SMTP provider and logs before resending.
+The other defaults work for local use. Keep credentials out of Git and frontend environment variables.
+
+### 3. Start the application
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+The API applies database migrations at startup. Once it passes its health check, Compose starts the frontend and worker. Open [Email Scheduler](http://localhost:5173) and create an account with a password of at least eight characters.
+
+### 4. Try a delivery and a cancellation
+
+1. Sign in, choose **Compose** and schedule a message for two minutes from now. The browser converts your local time to UTC.
+2. Schedule a second message for later. Click **Cancel** on its card and confirm that it moves to **Cancelled**.
+3. Leave the dashboard open. It refreshes every 15 seconds while messages are pending. When the first message reaches **Sent**, find its Ethereal preview in the worker logs.
+
+```sh
+docker compose logs --tail=50 worker
+```
+
+Run `docker compose down` to stop the stack and keep the database and queue volumes.
+
+## Local development
+
+Use Node.js 22.12+ or 24 with npm. To edit the TypeScript code locally, run MySQL and Redis in Docker and start the API, worker and frontend in separate terminals.
+
+If the full stack is running, use `docker compose down` first. Prepare the root `.env` as above, then run this command from the repository root.
+
+```sh
+docker compose up -d --wait mysql redis
+```
+
+Copy [`backend/.env.example`](backend/.env.example) to `backend/.env`. Match the database name, user, password, JWT secret and SMTP settings in the root file. Keep MySQL on `localhost:3307` and Redis on `localhost:6379`.
+
+Start each terminal in the repository root. Finish the API setup before starting the worker.
+
+| Terminal | Commands in order | What to expect |
+| --- | --- | --- |
+| 1 · API | `cd backend` → `npm ci` → `npm run db:migrate` → `npm run dev` | [API health check](http://localhost:5000/health) returns JSON |
+| 2 · Worker | `cd backend` → `npm run worker` | `Email worker is ready` |
+| 3 · Frontend | `cd frontend` → `npm ci` → `npm run dev` | Open the [React app](http://localhost:5173) |
+
+The local frontend uses `http://localhost:5000/api`. In Docker, Nginx forwards `/api` to the backend instead. Leave the worker running so scheduled messages can be sent.
+
+## Delivery flow
+
+```mermaid
+flowchart TD
+    A["Scheduled"] -->|Owner cancels| B["Cancelled"]
+    A -->|Worker claims the email| C["Processing"]
+    C -->|SMTP accepts| D["Sent"]
+    C -->|Send fails with attempts left| A
+    C -->|Final attempt fails| E["Failed"]
+```
+
+- **Scheduling** · The [Express service](backend/src/services/email.service.ts) saves the message and its log in MySQL through Drizzle, then adds a delayed BullMQ job to Redis. If Redis rejects the job, the database transaction rolls back.
+- **Cancellation** · The worker and the owner can each change only a `SCHEDULED` row. The first change wins. The [delivery service](backend/src/services/delivery.service.ts) skips cancelled messages and messages another worker has already claimed.
+- **Retries** · The [queue](backend/src/queues/email.queue.ts) allows three attempts, with waits of about 5 and 10 seconds. You can cancel during either wait.
+- **History** · The [dashboard](frontend/src/pages/Dashboard.tsx) shows all five statuses. MySQL stores the event history in `email_logs`. A `SENT` status confirms SMTP acceptance. Final inbox delivery depends on the provider.
 
 ## API
 
-Register or log in with a JSON body containing `email` and `password`. Pass the login token as `Authorization: Bearer <token>` for email requests.
+Register and sign in with a JSON body containing `email` and `password`. The login response includes `data.token`, valid for one day. Send it as `Authorization: Bearer <token>` on all email requests.
 
 | Method | Path | Action |
 | --- | --- | --- |
+| GET | `/health` | Check whether the API is running |
 | POST | `/api/auth/register` | Create an account |
-| POST | `/api/auth/login` | Get a token valid for one day |
-| POST | `/api/emails` | Schedule an email using `recipient`, `subject`, `body` and a future ISO date in `scheduledAt` |
+| POST | `/api/auth/login` | Sign in |
+| POST | `/api/emails` | Schedule a message |
 | GET | `/api/emails/all` | List your emails across all statuses |
 | GET | `/api/emails/scheduled` | List pending emails |
 | GET | `/api/emails/sent` | List sent emails |
 | GET | `/api/emails/:id` | Read one email |
 | DELETE | `/api/emails/:id` | Cancel a pending email |
 
-## Checks
+### Example request body for `POST /api/emails`
 
-With the local MySQL and Redis services running, complete the backend setup through `npm run db:migrate`. Run `npm test` in `backend`. The tests use local connections, create temporary records and simulate SMTP. No worker or SMTP credentials are needed for the tests.
+Set `scheduledAt` to a future time in ISO 8601 format. The example uses UTC, indicated by `Z`.
 
-In `frontend`, run `npm run lint` and `npm run build`.
+```json
+{
+  "recipient": "student@example.com",
+  "subject": "Project demo reminder",
+  "body": "Please bring the latest build to the lab.",
+  "scheduledAt": "2030-01-15T04:30:00.000Z"
+}
+```
+
+A successful request returns `201` with `data.emailId`, `data.jobId` and `data.scheduledAt`. Use the numeric `emailId` to fetch or cancel the message.
+
+## Tests
+
+Complete the local setup through `npm run db:migrate`. Use local MySQL and Redis hosts and leave `REDIS_URL` unset. Run these commands from the repository root.
+
+```sh
+npm --prefix backend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
+```
+
+The [four backend tests](backend/tests/scheduler.test.cjs) cover owner-only cancellation, competing workers, retries and rollback when Redis rejects a job. They use temporary rows and simulate SMTP, so they need no running worker or SMTP credentials.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Email stays `SCHEDULED` past its send time | Run `docker compose logs --tail=50 worker` or check the worker terminal. The API and worker must use the same Redis instance and MySQL database. |
+| API returns `503` while scheduling | Check Redis with `docker compose ps redis`. Retry after Redis recovers. |
+| API returns `409` on cancellation | Refresh the dashboard. Only a message still marked `SCHEDULED` can be cancelled. |
+| Email stays `PROCESSING` after a crash | Check the SMTP provider and `email_logs` before resending. The provider may have already accepted the message. |
+| Email reaches `FAILED` | Check the worker log, SMTP credentials and outbound connectivity. |
 
 ## Hosting notes
 
