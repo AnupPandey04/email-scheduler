@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import Navbar from "../components/Navbar";
+import { errorMessage } from "../api/client";
 import { scheduleEmail } from "../api/emails";
 
 function Compose() {
@@ -15,15 +16,16 @@ function Compose() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
 
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setError("");
-    setSuccess("");
+
+    if (!subject.trim() || !body.trim()) {
+      setError("Enter a subject and message.");
+      return;
+    }
 
     if (!scheduledAt) {
       setError("Please select a date and time.");
@@ -43,38 +45,15 @@ function Compose() {
       const result = await scheduleEmail({
         recipient: recipient.trim(),
         subject: subject.trim(),
-        body: body.trim(),
+        body,
 
         // Convert browser local time to ISO/UTC.
         scheduledAt: selectedDate.toISOString(),
       });
 
-      setSuccess(
-        `Email scheduled successfully. Job ID: ${result.data.jobId}`
-      );
-
-      setRecipient("");
-      setSubject("");
-      setBody("");
-      setScheduledAt("");
-
-      setTimeout(() => {
-        navigate("/dashboard");
-      }, 1200);
-    } catch (error: any) {
-      console.error(error);
-
-      if (error.response?.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-        navigate("/login");
-        return;
-      }
-
-      setError(
-        error.response?.data?.message ||
-          "Failed to schedule email."
-      );
+      navigate("/dashboard", { state: { scheduledJob: result.data.jobId } });
+    } catch (error) {
+      setError(errorMessage(error, "Failed to schedule email."));
     } finally {
       setLoading(false);
     }
@@ -86,9 +65,7 @@ function Compose() {
 
       <main className="mx-auto max-w-3xl px-6 py-10">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">
-            Compose Email
-          </h1>
+          <h1 className="text-3xl font-bold text-gray-900">Compose Email</h1>
 
           <p className="mt-2 text-gray-500">
             Write an email and choose when it should be sent.
@@ -102,16 +79,7 @@ function Compose() {
             </div>
           )}
 
-          {success && (
-            <div className="mb-6 rounded-lg bg-green-50 p-4 text-sm text-green-700">
-              {success}
-            </div>
-          )}
-
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-6"
-          >
+          <form onSubmit={handleSubmit} className="space-y-6">
             <div>
               <label
                 htmlFor="recipient"
@@ -122,11 +90,10 @@ function Compose() {
 
               <input
                 id="recipient"
+                maxLength={255}
                 type="email"
                 value={recipient}
-                onChange={(event) =>
-                  setRecipient(event.target.value)
-                }
+                onChange={(event) => setRecipient(event.target.value)}
                 placeholder="recipient@example.com"
                 required
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
@@ -143,11 +110,10 @@ function Compose() {
 
               <input
                 id="subject"
+                maxLength={255}
                 type="text"
                 value={subject}
-                onChange={(event) =>
-                  setSubject(event.target.value)
-                }
+                onChange={(event) => setSubject(event.target.value)}
                 placeholder="Email subject"
                 required
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
@@ -164,10 +130,9 @@ function Compose() {
 
               <textarea
                 id="body"
+                maxLength={10000}
                 value={body}
-                onChange={(event) =>
-                  setBody(event.target.value)
-                }
+                onChange={(event) => setBody(event.target.value)}
                 placeholder="Write your message..."
                 rows={8}
                 required
@@ -187,9 +152,7 @@ function Compose() {
                 id="scheduledAt"
                 type="datetime-local"
                 value={scheduledAt}
-                onChange={(event) =>
-                  setScheduledAt(event.target.value)
-                }
+                onChange={(event) => setScheduledAt(event.target.value)}
                 required
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               />
@@ -213,9 +176,7 @@ function Compose() {
                 disabled={loading}
                 className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {loading
-                  ? "Scheduling..."
-                  : "Schedule Email"}
+                {loading ? "Scheduling..." : "Schedule Email"}
               </button>
             </div>
           </form>

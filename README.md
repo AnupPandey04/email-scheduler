@@ -1,361 +1,112 @@
 # Email Scheduler
 
-A production-oriented email scheduling system that allows users to register, authenticate, schedule emails, cancel pending emails, and track email delivery status.
+Schedule a plain-text email, cancel it while it is waiting, and track its status on a React dashboard. Express handles requests, MySQL stores emails and their history, and a BullMQ worker sends due messages through Nodemailer.
 
-The application uses BullMQ and Redis for reliable background job processing, MySQL for persistent storage, and Ethereal SMTP for email delivery.
+The example settings use [Ethereal](https://ethereal.email/). It captures test messages in a preview inbox. Recipients will not receive them in their personal inboxes.
 
-## Features
-- User registration and login
-- JWT-based authentication
-- Schedule emails for future delivery
-- Background email processing using BullMQ
-- Redis-backed job queue
-- Automatic retry with exponential backoff
-- Idempotent email processing
-- Email status tracking
-- Processing, sent, failed, and cancelled states
-- Email audit logs
-- Cancel scheduled emails
-- Responsive React dashboard
-- Production deployment support
-- Health-check endpoint
-- Helmet security headers
-- Morgan request logging
-- API rate limiting
-- Ethereal SMTP integration
+## Run with Docker Compose
 
-## Architecture
+1. Install Docker with Docker Compose and start Docker.
+2. Copy `.env.example` to `.env` in the project root. On Windows PowerShell, run `Copy-Item .env.example .env`.
+3. Replace the sample passwords and JWT secret. Set `SMTP_USER` and `SMTP_PASSWORD` to your Ethereal credentials. For `SMTP_FROM`, use your Ethereal address, for example `Email Scheduler <your-address@ethereal.email>`.
+4. From the project root, run the following command.
 
-```text
-React Frontend (Render)
-        |
-        v
-Express Backend (Render)
-        |
-        +----> Aiven MySQL
-        |
-        v
-Hosted Redis
-        |
-        v
-BullMQ Worker
-        |
-        v
-Ethereal SMTP
+```sh
+docker compose up --build
 ```
 
-## Tech Stack
-
-### Frontend
-React, TypeScript, Vite, Tailwind CSS, Axios
-
-### Backend
-Node.js, Express, TypeScript, JWT, bcryptjs, Helmet, Morgan, Express Rate Limit
-
-### Database
-MySQL, Aiven Cloud, Drizzle ORM
-
-### Background Processing
-Redis, BullMQ, ioredis
-
-### Email
-Nodemailer, Ethereal SMTP
-
-### Deployment
-Render, Aiven Cloud
-
-## Project Structure
-
-```text
-email-scheduler/
-├── backend/
-│   ├── src/
-│   │   ├── config/
-│   │   ├── controllers/
-│   │   ├── db/
-│   │   ├── middleware/
-│   │   ├── queues/
-│   │   ├── routes/
-│   │   ├── services/
-│   │   ├── workers/
-│   │   ├── app.ts
-│   │   └── server.ts
-│   ├── Dockerfile.worker
-│   ├── package.json
-│   └── tsconfig.json
-├── frontend/
-│   ├── src/
-│   ├── package.json
-│   └── vite.config.ts
-└── README.md
-```
-
-## Email Processing Flow
-
-```text
-1. User schedules email
-2. Backend validates request
-3. Email record is created in MySQL
-4. BullMQ delayed job is created
-5. Redis stores the job
-6. Job becomes available at the scheduled time
-7. BullMQ worker processes the job
-8. Status becomes PROCESSING
-9. Nodemailer sends through Ethereal
-10. Status becomes SENT
-11. Audit log records the result
-```
-
-## Retry Mechanism
+Open [the dashboard](http://localhost:5173) and create an account. The API applies the MySQL migrations before the worker starts. Nginx forwards browser requests under `/api` to the backend.
 
-Email jobs use BullMQ retry functionality:
+To stop the services and keep the local data, run `docker compose down`.
 
-```text
-attempts: 3
-backoff: exponential
-initial delay: 5 seconds
-```
+## Run the code locally
 
-Failed jobs are retried automatically. After the final failed attempt, the email is marked `FAILED`, with the error stored in MySQL and recorded in the audit log.
+Use Node.js 22.12+ or 24, npm, MySQL 8.4 and Redis 7. Run these commands from the project root. If the full Docker stack is running, stop it first to free the application ports.
 
-## Idempotency
+1. Set up the root `.env` as described above. Start only MySQL and Redis.
 
-The worker checks the database before sending:
+   ```sh
+   docker compose up -d --wait mysql redis
+   ```
 
-```text
-if email.status === "SENT"
-    skip processing
-```
+2. Copy `backend/.env.example` to `backend/.env`. Match the database name, user and password in the root file. Set the JWT secret and SMTP details. Keep MySQL on port `3307` and Redis on `6379` for the local containers.
 
-This prevents an already-sent email from being sent again if the same job is processed more than once.
+3. Install the backend packages, create the tables and start the API.
 
-## Email Statuses
+   ```sh
+   cd backend
+   npm ci
+   npm run db:migrate
+   npm run dev
+   ```
 
-| Status | Description |
-|---|---|
-| SCHEDULED | Email is waiting for its scheduled time |
-| PROCESSING | Worker is currently processing the email |
-| SENT | Email was successfully sent |
-| FAILED | All retry attempts failed |
-| CANCELLED | User cancelled the scheduled email |
+4. In a second terminal, start the worker. Leave this terminal open while testing delivery.
 
-## API Endpoints
+   ```sh
+   cd backend
+   npm run worker
+   ```
 
-### Authentication
+5. In a third terminal, start the frontend.
 
-```text
-POST /api/auth/register
-POST /api/auth/login
-```
+   ```sh
+   cd frontend
+   npm ci
+   npm run dev
+   ```
 
-### Emails
+The [frontend](http://localhost:5173) uses `http://localhost:5000/api` by default. The [API health check](http://localhost:5000/health) confirms that Express is running. The local worker needs no HTTP port.
 
-```text
-POST   /api/emails
-GET    /api/emails/all
-GET    /api/emails/scheduled
-GET    /api/emails/sent
-GET    /api/emails/:id
-DELETE /api/emails/:id
-```
+Keep both `.env` files private. The frontend only needs `VITE_API_URL` if the API is hosted elsewhere.
 
-All email endpoints require JWT authentication.
+## Try it
 
-### Health Check
+1. Create an account with a password of at least eight characters, then sign in.
+2. Choose **Compose**, enter a recipient, subject and message, and pick a time two minutes ahead. The browser converts your local time to UTC.
+3. Schedule another message and cancel it from the dashboard. It should appear under **Cancelled**.
+4. Watch the first message move to **Sent**. Open the Ethereal preview link in the worker output. The dashboard refreshes every 15 seconds while messages are pending.
 
-```text
-GET /health
-```
+## How delivery works
 
-## Environment Variables
+| Status | Meaning |
+| --- | --- |
+| SCHEDULED | The email is waiting for its send time or a retry. The owner can cancel it. |
+| PROCESSING | A worker has claimed the email and started delivery. |
+| SENT | The SMTP server accepted the message. Inbox delivery is not guaranteed. |
+| FAILED | The final send attempt failed. |
+| CANCELLED | The owner cancelled before a worker claimed the email. |
 
-Create `backend/.env`:
+- [Scheduling and cancellation](backend/src/services/email.service.ts) run in MySQL transactions. If Redis rejects a job, the new email and its log are rolled back.
+- [The worker](backend/src/workers/email.worker.ts) runs due jobs. [Delivery](backend/src/services/delivery.service.ts) starts only when the worker changes the row from `SCHEDULED` to `PROCESSING`. A cancelled job left in Redis is skipped.
+- [BullMQ](backend/src/queues/email.queue.ts) allows three attempts. After the first two failures it waits roughly 5 and 10 seconds. The owner can cancel during either wait.
+- The `email_logs` table records status changes and retries. If a worker stops abruptly during SMTP delivery, an email may remain in `PROCESSING`. Check the SMTP provider and logs before resending.
 
-```env
-PORT=5000
+## API
 
-DB_HOST=
-DB_PORT=
-DB_NAME=
-DB_USER=
-DB_PASSWORD=
-DB_SSL=true
+Register or log in with a JSON body containing `email` and `password`. Pass the login token as `Authorization: Bearer <token>` for email requests.
 
-REDIS_URL=
+| Method | Path | Action |
+| --- | --- | --- |
+| POST | `/api/auth/register` | Create an account |
+| POST | `/api/auth/login` | Get a token valid for one day |
+| POST | `/api/emails` | Schedule an email using `recipient`, `subject`, `body` and a future ISO date in `scheduledAt` |
+| GET | `/api/emails/all` | List your emails across all statuses |
+| GET | `/api/emails/scheduled` | List pending emails |
+| GET | `/api/emails/sent` | List sent emails |
+| GET | `/api/emails/:id` | Read one email |
+| DELETE | `/api/emails/:id` | Cancel a pending email |
 
-JWT_SECRET=
+## Checks
 
-SMTP_HOST=smtp.ethereal.email
-SMTP_PORT=587
-SMTP_USER=
-SMTP_PASSWORD=
-SMTP_FROM=
-```
+With the local MySQL and Redis services running, complete the backend setup through `npm run db:migrate`. Run `npm test` in `backend`. The tests use local connections, create temporary records and simulate SMTP. No worker or SMTP credentials are needed for the tests.
 
-For local Redis development, `REDIS_HOST` and `REDIS_PORT` may be used instead.
+In `frontend`, run `npm run lint` and `npm run build`.
 
-Never commit `.env` or expose database passwords, Redis URLs, JWT secrets, SMTP passwords, or API keys.
+## Hosting notes
 
-## Local Development
+- In `backend`, run `npm ci`, `npm run build` and `npm run db:migrate`. Start the API with `npm start` and the worker in a separate process with `npm run worker:prod`.
+- Both processes must use the same MySQL database and Redis instance. Set `REDIS_URL` for hosted Redis and `DB_SSL=true` for the existing hosted MySQL setup. The worker needs SMTP access.
+- For a Render web service, the worker uses Render's `PORT`. Set `WORKER_PORT` to expose a separate worker health port elsewhere. If your host blocks outbound SMTP, run the worker on a machine that allows SMTP and connects to the same database and queue.
+- For a separate frontend deployment, set `VITE_API_URL` to the public API URL ending in `/api` before running `npm run build`. Add the frontend origin to the CORS list in [app.ts](backend/src/app.ts) and publish `frontend/dist` with an SPA fallback to `index.html`.
 
-### Backend
-
-```bash
-cd backend
-npm install
-npm run dev
-```
-
-### Worker
-
-In another terminal:
-
-```bash
-cd backend
-npm run worker
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-The frontend normally runs at `http://localhost:5173`.
-
-## Production Build
-
-### Backend
-
-```bash
-cd backend
-npm run build
-npm start
-```
-
-### Worker
-
-```bash
-cd backend
-npm run build
-npm run worker:prod
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm run build
-```
-
-## Deployment
-
-The frontend and backend are deployed on Render. Aiven MySQL provides persistent storage, Redis provides BullMQ queue management, and Ethereal provides test SMTP delivery.
-
-### Worker Deployment Note
-
-The BullMQ worker has been successfully tested against the deployed Redis instance.
-
-The Render free environment may restrict outbound SMTP connections. Because Ethereal SMTP requires an outbound SMTP connection, the worker can be run locally while connected to the deployed Redis instance.
-
-This allows the deployed backend to enqueue jobs into the deployed Redis queue while the local worker consumes those jobs and sends emails through Ethereal.
-
-```text
-Hosted Frontend
-      |
-      v
-Hosted Backend
-      |
-      v
-Aiven MySQL
-      |
-      v
-Hosted Redis
-      |
-      v
-Local BullMQ Worker
-      |
-      v
-Ethereal SMTP
-```
-
-## Testing
-
-The complete workflow has been tested using:
-
-```text
-React Frontend
-      |
-      v
-Render Backend
-      |
-      v
-Aiven MySQL
-      |
-      v
-Redis
-      |
-      v
-BullMQ
-      |
-      v
-Worker
-      |
-      v
-Nodemailer
-      |
-      v
-Ethereal SMTP
-```
-
-Successful worker output:
-
-```text
-BullMQ worker is ready
-BullMQ picked up job email-X
-Processing email X, job email-X
-Email X sent successfully
-Worker completed job email-X
-```
-
-Ethereal provides a preview URL for inspecting test emails.
-
-## Reliability
-
-- Redis-backed asynchronous job processing
-- Delayed BullMQ jobs
-- Automatic retries
-- Exponential backoff
-- Idempotency protection
-- Persistent email status
-- Audit logs
-- Database-first email creation
-- Job IDs associated with email records
-
-## Security
-
-- JWT authentication
-- Password hashing with bcrypt
-- Helmet security headers
-- CORS configuration
-- API rate limiting
-- Input validation
-- Environment-based secrets
-- Authenticated email operations
-
-## Future Improvements
-
-- Deploy the worker on infrastructure that permits outbound SMTP
-- Add email templates
-- Add recurring schedules
-- Add pagination and filtering
-- Add real-time job status updates
-- Add delivery analytics
-- Use a production email provider such as Resend, SendGrid, or Amazon SES
-- Add automated tests and CI/CD
-
-## License
-
-This project is developed for educational and assignment purposes.
+This project was developed for educational and assignment purposes.
